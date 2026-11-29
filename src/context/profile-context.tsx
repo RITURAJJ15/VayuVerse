@@ -8,16 +8,20 @@ import { useLocationState } from "./location-context";
 import { useAuth } from "./auth-context";
 import { supabase } from "@/lib/supabase";
 import { ProfileContext, type ProfileContextType } from "./profile-context-value";
+import { getUserStorageKey } from "@/lib/user-storage";
 
 export type { ProfileContextType };
 export { ProfileContext };
 
-const STORAGE_PROFILE_KEY = "vayuverse_user_profile_v1";
-const STORAGE_PRESET_KEY = "vayuverse_active_preset_id_v1";
+const BASE_PROFILE_KEY = "vayuverse_user_profile_v1";
+const BASE_PRESET_KEY = "vayuverse_active_preset_id_v1";
 
-function loadSavedProfile(): { profile: UserProfile; presetId: string | null } {
+function loadSavedProfile(userId?: string | null): { profile: UserProfile; presetId: string | null } {
   try {
-    const savedPresetId = localStorage.getItem(STORAGE_PRESET_KEY);
+    const presetKey = getUserStorageKey(BASE_PRESET_KEY, userId);
+    const profileKey = getUserStorageKey(BASE_PROFILE_KEY, userId);
+
+    const savedPresetId = localStorage.getItem(presetKey);
     if (savedPresetId) {
       const match = EVALUATOR_PRESETS.find((p) => p.id === savedPresetId);
       if (match) {
@@ -25,7 +29,7 @@ function loadSavedProfile(): { profile: UserProfile; presetId: string | null } {
       }
     }
 
-    const savedJson = localStorage.getItem(STORAGE_PROFILE_KEY);
+    const savedJson = localStorage.getItem(profileKey);
     if (savedJson) {
       const parsed = JSON.parse(savedJson) as UserProfile;
       return { profile: parsed, presetId: null };
@@ -38,40 +42,69 @@ function loadSavedProfile(): { profile: UserProfile; presetId: string | null } {
 
 export function ProfileProvider({ children }: { children: React.ReactNode }) {
   const { setCurrentLocation } = useLocationState();
-  const { user } = useAuth();
-  const [initial] = useState(() => loadSavedProfile());
+  const { user, isLoading: isAuthLoading } = useAuth();
+  const [initial] = useState(() => loadSavedProfile(null));
   const [currentProfile, setCurrentProfile] = useState<UserProfile>(initial.profile);
   const [activePresetId, setActivePresetId] = useState<string | null>(initial.presetId);
   const [isProfileDialogOpen, setIsProfileDialogOpen] = useState(false);
+  const [isProfileLoading, setIsProfileLoading] = useState<boolean>(false);
+  const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean>(false);
   const lastProfileUserIdRef = useRef<string | null>(null);
 
-  // Sync to localStorage
+  // Sync to user-scoped localStorage
   useEffect(() => {
+    if (isProfileLoading) return;
     try {
-      localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify(currentProfile));
+      const presetKey = getUserStorageKey(BASE_PRESET_KEY, user?.id);
+      const profileKey = getUserStorageKey(BASE_PROFILE_KEY, user?.id);
+
+      localStorage.setItem(profileKey, JSON.stringify(currentProfile));
       if (activePresetId) {
-        localStorage.setItem(STORAGE_PRESET_KEY, activePresetId);
+        localStorage.setItem(presetKey, activePresetId);
       } else {
-        localStorage.removeItem(STORAGE_PRESET_KEY);
+        localStorage.removeItem(presetKey);
       }
     } catch {
       // ignore
     }
-  }, [currentProfile, activePresetId]);
+  }, [currentProfile, activePresetId, user?.id, isProfileLoading]);
 
-  // Load authenticated profile from Supabase
+  // Load authenticated profile from Supabase when user or auth state changes
   useEffect(() => {
-    const currentUserId = user?.id;
-    const currentFullName = user?.user_metadata?.full_name;
-    if (!currentUserId) {
-      lastProfileUserIdRef.current = null;
+    if (isAuthLoading) {
       return;
     }
 
-    if (lastProfileUserIdRef.current === currentUserId) return;
-    lastProfileUserIdRef.current = currentUserId;
-
     let isCancelled = false;
+    const currentUserId = user?.id;
+    const currentFullName = user?.user_metadata?.full_name;
+
+    // Guest Mode
+    if (!currentUserId) {
+      lastProfileUserIdRef.current = null;
+      const guestData = loadSavedProfile(null);
+      // Defer state update out of synchronous effect execution to prevent cascading renders
+      queueMicrotask(() => {
+        if (!isCancelled) {
+          setCurrentProfile(guestData.profile);
+          setActivePresetId(guestData.presetId);
+          setHasCompletedOnboarding(false);
+          setIsProfileLoading(false);
+        }
+      });
+      return () => {
+        isCancelled = true;
+      };
+    }
+
+    // Same user already loaded
+    if (lastProfileUserIdRef.current === currentUserId) {
+      setIsProfileLoading(false);
+      return;
+    }
+
+    lastProfileUserIdRef.current = currentUserId;
+    setIsProfileLoading(true);
     async function loadUserProfileFromSupabase(userId: string, defaultName?: string) {
       try {
         const { data, error } = await supabase
@@ -90,9 +123,29 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
             ...(data.preferences || {}),
           };
           setCurrentProfile(loaded);
+          setActivePresetId(null);
+          // Has completed onboarding if a valid persona was chosen and persisted
+          const isPersonaValid = Boolean(data.persona && data.persona !== "general_individual");
+          setHasCompletedOnboarding(isPersonaValid);
+        } else {
+          // No profile row in Supabase yet -> New user, not onboarded!
+          // Fresh profile cleanly initialized with the authenticated user's Google name
+          const fallbackName = defaultName || "VayuVerse Member";
+          const freshProfile: UserProfile = {
+            ...DEFAULT_USER_PROFILE,
+            displayName: fallbackName,
+          };
+          setCurrentProfile(freshProfile);
+          setActivePresetId(null);
+          setHasCompletedOnboarding(false);
         }
       } catch (err) {
         console.warn("[Profile] Failed to fetch profile from Supabase:", err);
+        setHasCompletedOnboarding(false);
+      } finally {
+        if (!isCancelled) {
+          setIsProfileLoading(false);
+        }
       }
     }
 
@@ -101,7 +154,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
     return () => {
       isCancelled = true;
     };
-  }, [user]);
+  }, [user, isAuthLoading]);
 
   const activePreset = EVALUATOR_PRESETS.find((p) => p.id === activePresetId);
 
@@ -114,8 +167,6 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
       setCurrentProfile(preset.profile);
       setActivePresetId(preset.id);
 
-      // Immediately synchronize global location to the preset's city,
-      // which invalidates caches and triggers real environmental data retrieval
       setCurrentLocation({
         id: preset.id,
         name: preset.cityName,
@@ -152,6 +203,8 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
             .then(({ error }) => {
               if (error) {
                 console.warn("[Profile] Supabase profile upsert error:", error.message);
+              } else {
+                setHasCompletedOnboarding(true);
               }
             });
         }
@@ -162,17 +215,20 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
     [user]
   );
 
-  // Reset to default guest profile
+  // Reset to default profile
   const resetProfile = useCallback(() => {
     setCurrentProfile(DEFAULT_USER_PROFILE);
     setActivePresetId(null);
+    setHasCompletedOnboarding(false);
     try {
-      localStorage.removeItem(STORAGE_PROFILE_KEY);
-      localStorage.removeItem(STORAGE_PRESET_KEY);
+      const presetKey = getUserStorageKey(BASE_PRESET_KEY, user?.id);
+      const profileKey = getUserStorageKey(BASE_PROFILE_KEY, user?.id);
+      localStorage.removeItem(profileKey);
+      localStorage.removeItem(presetKey);
     } catch {
       // ignore
     }
-  }, []);
+  }, [user]);
 
   return (
     <ProfileContext.Provider
@@ -180,6 +236,8 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
         currentProfile,
         activePresetId,
         activePreset,
+        isProfileLoading,
+        hasCompletedOnboarding,
         updateProfile,
         selectPreset,
         resetProfile,

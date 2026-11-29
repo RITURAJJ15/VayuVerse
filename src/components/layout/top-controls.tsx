@@ -16,10 +16,12 @@ export function TopControls() {
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
 
-  // Simplified persona label for top-bar pill (e.g. "Student", "Commuter", "Parent")
+  // Persona or user display label for top-bar pill
   const personaShortLabel = activePreset
     ? activePreset.title.split(" ")[1] || activePreset.title.split(" ")[0]
-    : currentProfile.displayName.split(" ")[0] || "User";
+    : currentProfile.displayName && currentProfile.displayName !== "Guest Navigator"
+    ? currentProfile.displayName.split(" ")[0]
+    : user?.user_metadata?.full_name?.split(" ")[0] || "Navigator";
 
   return (
     <>

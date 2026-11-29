@@ -1,5 +1,6 @@
 import { supabase } from "./supabase";
 import type { RouteTravelMode } from "@/types/routes";
+import { getUserStorageKey } from "./user-storage";
 
 export interface SavedCommute {
   id: string;
@@ -18,20 +19,24 @@ export interface SavedCommute {
   updated_at?: string;
 }
 
-const LOCAL_STORAGE_KEY = "vayuverse_guest_saved_commutes_v1";
+const BASE_STORAGE_KEY = "vayuverse_saved_commutes_v2_";
 
-function getLocalCommutes(): SavedCommute[] {
+function getLocalCommutes(userId?: string | null): SavedCommute[] {
+  if (typeof window === "undefined" || !window.localStorage) return [];
   try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    const key = getUserStorageKey(BASE_STORAGE_KEY, userId);
+    const raw = window.localStorage.getItem(key);
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
   }
 }
 
-function saveLocalCommutes(commutes: SavedCommute[]) {
+function saveLocalCommutes(commutes: SavedCommute[], userId?: string | null) {
+  if (typeof window === "undefined" || !window.localStorage) return;
   try {
-    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(commutes));
+    const key = getUserStorageKey(BASE_STORAGE_KEY, userId);
+    window.localStorage.setItem(key, JSON.stringify(commutes));
   } catch {
     // ignore
   }
@@ -47,16 +52,16 @@ export async function fetchSavedCommutes(userId?: string | null): Promise<SavedC
         .order("created_at", { ascending: false });
 
       if (error) {
-        console.warn("[SavedCommutes] Supabase fetch error, falling back to local:", error.message);
-        return getLocalCommutes();
+        console.warn("[SavedCommutes] Supabase fetch error, falling back to user-scoped local:", error.message);
+        return getLocalCommutes(userId);
       }
       return data || [];
     } catch {
-      return getLocalCommutes();
+      return getLocalCommutes(userId);
     }
   }
 
-  return getLocalCommutes();
+  return getLocalCommutes(null);
 }
 
 export async function createSavedCommute(
@@ -93,7 +98,7 @@ export async function createSavedCommute(
     }
   }
 
-  // Local storage fallback for guest mode or offline
+  // Local storage fallback for guest mode or offline, scoped by userId
   const newCommute: SavedCommute = {
     ...commute,
     id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -101,9 +106,9 @@ export async function createSavedCommute(
     updated_at: new Date().toISOString(),
   };
 
-  const list = getLocalCommutes();
+  const list = getLocalCommutes(userId);
   list.unshift(newCommute);
-  saveLocalCommutes(list);
+  saveLocalCommutes(list, userId);
   return newCommute;
 }
 
@@ -124,7 +129,7 @@ export async function deleteSavedCommute(id: string, userId?: string | null): Pr
     }
   }
 
-  const list = getLocalCommutes().filter((c) => c.id !== id);
-  saveLocalCommutes(list);
+  const list = getLocalCommutes(userId).filter((c) => c.id !== id);
+  saveLocalCommutes(list, userId);
   return true;
 }

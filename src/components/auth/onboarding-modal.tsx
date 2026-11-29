@@ -143,13 +143,6 @@ export function OnboardingModal({ isOpen, onClose, onComplete }: OnboardingModal
         }
       }
 
-      // Store local completion flag
-      try {
-        localStorage.setItem("vayuverse_onboarded_v1", "true");
-      } catch {
-        // ignore
-      }
-
       onClose();
       if (onComplete) onComplete();
       navigate("/dashboard");

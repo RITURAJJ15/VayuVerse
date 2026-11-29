@@ -4,20 +4,19 @@ import type { IndianCityPreset } from "@/types/location";
 import { LocationContext } from "./location-context-value";
 import { useAuth } from "./auth-context";
 import { supabase } from "@/lib/supabase";
+import { getUserStorageKey } from "@/lib/user-storage";
 
-export const STORAGE_LOCATION_KEY = "vayuverse_active_location_v2";
+export const BASE_LOCATION_KEY = "vayuverse_active_location_v2";
 
 export function LocationProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const { user, isLoading: isAuthLoading } = useAuth();
   const [isLocationLoading, setIsLocationLoading] = useState<boolean>(true);
   const [isLocationSelectorOpen, setIsLocationSelectorOpen] = useState<boolean>(false);
-
-  // 1. Initial State from localStorage (if user had previously chosen an active location in this browser session)
-  // NEVER DEFAULT TO DELHI!
   const [currentLocation, setLocationState] = useState<IndianCityPreset | null>(() => {
     try {
-      const stored = localStorage.getItem(STORAGE_LOCATION_KEY);
+      const guestKey = getUserStorageKey(BASE_LOCATION_KEY, null);
+      const stored = localStorage.getItem(guestKey);
       if (stored) {
         return JSON.parse(stored) as IndianCityPreset;
       }
@@ -29,9 +28,11 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
 
   const lastUserIdRef = useRef<string | null>(null);
 
-  // 2. When user logs in or auth resolves:
+  // 1. When user logs in, auth resolves, or user switches:
   useEffect(() => {
-    if (isAuthLoading) return;
+    if (isAuthLoading) {
+      return;
+    }
 
     let isCancelled = false;
 
@@ -39,6 +40,17 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       // If user is null (guest or signed out)
       if (!user) {
         lastUserIdRef.current = null;
+        try {
+          const guestKey = getUserStorageKey(BASE_LOCATION_KEY, null);
+          const stored = localStorage.getItem(guestKey);
+          if (stored) {
+            setLocationState(JSON.parse(stored) as IndianCityPreset);
+          } else {
+            setLocationState(null);
+          }
+        } catch {
+          setLocationState(null);
+        }
         setIsLocationLoading(false);
         return;
       }
@@ -51,6 +63,18 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
 
       lastUserIdRef.current = user.id;
       setIsLocationLoading(true);
+
+      // Check user-scoped local cache first for instant feedback
+      const userLocKey = getUserStorageKey(BASE_LOCATION_KEY, user.id);
+      let cachedUserLoc: IndianCityPreset | null = null;
+      try {
+        const stored = localStorage.getItem(userLocKey);
+        if (stored) {
+          cachedUserLoc = JSON.parse(stored) as IndianCityPreset;
+        }
+      } catch {
+        // ignore
+      }
 
       try {
         // Query user's most recent saved location from Supabase
@@ -77,7 +101,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
           };
           setLocationState(userLoc);
           try {
-            localStorage.setItem(STORAGE_LOCATION_KEY, JSON.stringify(userLoc));
+            localStorage.setItem(userLocKey, JSON.stringify(userLoc));
           } catch {
             // ignore
           }
@@ -86,9 +110,20 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
           queryClient.invalidateQueries({ queryKey: ["air-quality"] });
           queryClient.invalidateQueries({ queryKey: ["forecast"] });
           queryClient.invalidateQueries({ queryKey: ["recommendations"] });
+        } else if (cachedUserLoc) {
+          // Fallback to user's cached location if available
+          setLocationState(cachedUserLoc);
+        } else {
+          // Newly registered user with no saved location
+          setLocationState(null);
         }
       } catch (err) {
         console.warn("[Location] Failed to fetch saved location from Supabase:", err);
+        if (cachedUserLoc) {
+          setLocationState(cachedUserLoc);
+        } else {
+          setLocationState(null);
+        }
       } finally {
         if (!isCancelled) {
           setIsLocationLoading(false);
@@ -103,14 +138,15 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user, isAuthLoading, queryClient]);
 
-  // 3. Update location and invalidate previous environmental telemetry
+  // 2. Update location and invalidate previous environmental telemetry
   const setCurrentLocation = useCallback(
     (newLocation: IndianCityPreset | null) => {
       setLocationState(newLocation);
+      const storageKey = getUserStorageKey(BASE_LOCATION_KEY, user?.id);
 
       if (newLocation) {
         try {
-          localStorage.setItem(STORAGE_LOCATION_KEY, JSON.stringify(newLocation));
+          localStorage.setItem(storageKey, JSON.stringify(newLocation));
         } catch {
           // ignore
         }
@@ -137,7 +173,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
             });
         }
       } else {
-        localStorage.removeItem(STORAGE_LOCATION_KEY);
+        localStorage.removeItem(storageKey);
       }
     },
     [queryClient, user]

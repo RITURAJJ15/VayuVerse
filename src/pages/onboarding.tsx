@@ -137,9 +137,9 @@ export function OnboardingPage() {
         throw new Error(`Location save failed: ${locError.message}`);
       }
 
-      // 3. Update in-memory contexts
+      // 3. Update in-memory contexts and user-scoped storage
       updateProfile({
-        displayName: displayName.trim() || "VayuVerse Member",
+        displayName: displayName.trim() || user.user_metadata?.full_name || "VayuVerse Member",
         category: selectedPersona,
         commuteMode,
         outdoorActivity,
@@ -157,12 +157,6 @@ export function OnboardingPage() {
         countryCode: "IN",
         timezone: "Asia/Kolkata",
       });
-
-      try {
-        localStorage.setItem("vayuverse_onboarded_v1", "true");
-      } catch {
-        // ignore
-      }
 
       // 4. Navigate to dashboard
       navigate("/dashboard", { replace: true });

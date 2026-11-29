@@ -20,6 +20,7 @@ import { ApprovedVayuMark } from "@/components/layout/sidebar";
 import { AuthModal } from "@/components/auth/auth-modal";
 import { useAuth } from "@/context/auth-context";
 import { useLocationState } from "@/context/location-context";
+import { useProfileState } from "@/context/profile-context";
 import { NatureSoundControl } from "@/components/landing/nature-sound-control";
 
 export function LandingPage() {
@@ -27,6 +28,7 @@ export function LandingPage() {
   const location = useLocation();
   const { user } = useAuth();
   const { currentLocation } = useLocationState();
+  const { hasCompletedOnboarding } = useProfileState();
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const [isAuthOpen, setIsAuthOpen] = useState(() => {
@@ -68,7 +70,7 @@ export function LandingPage() {
 
   const handlePrimaryAction = () => {
     if (user) {
-      if (currentLocation) {
+      if (hasCompletedOnboarding && currentLocation) {
         navigate("/dashboard");
       } else {
         navigate("/onboarding");

@@ -5,6 +5,8 @@ export interface ProfileContextType {
   currentProfile: UserProfile;
   activePresetId: string | null;
   activePreset: EvaluatorPreset | undefined;
+  isProfileLoading: boolean;
+  hasCompletedOnboarding: boolean;
   updateProfile: (updates: Partial<UserProfile>) => void;
   selectPreset: (presetId: string) => void;
   resetProfile: () => void;

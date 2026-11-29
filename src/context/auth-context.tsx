@@ -1,7 +1,9 @@
 /* eslint-disable react-refresh/only-export-components */
 import React, { createContext, useContext, useEffect, useState } from "react";
 import type { User, Session } from "@supabase/supabase-js";
+import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
+import { clearStorageForUser, clearAllUserScopedStorage } from "@/lib/user-storage";
 
 interface AuthContextType {
   user: User | null;
@@ -16,6 +18,7 @@ interface AuthContextType {
 export const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -31,16 +34,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // 2. Listen for Auth State Changes (Google OAuth redirect, token refresh, sign out)
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, currentSession) => {
+    } = supabase.auth.onAuthStateChange((event, currentSession) => {
+      const nextUser = currentSession?.user ?? null;
       setSession(currentSession);
-      setUser(currentSession?.user ?? null);
+      setUser(nextUser);
       setIsLoading(false);
+
+      if (event === "SIGNED_OUT") {
+        clearAllUserScopedStorage();
+        queryClient.clear();
+      }
     });
 
     return () => {
       subscription.unsubscribe();
     };
-  }, []);
+  }, [queryClient]);
 
   const signInWithGoogle = async (): Promise<{ error: Error | null }> => {
     try {
@@ -61,12 +70,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOut = async () => {
+    const oldUserId = user?.id;
     try {
       await supabase.auth.signOut();
-      setUser(null);
-      setSession(null);
     } catch (err) {
       console.error("[Auth] Error signing out:", err);
+    } finally {
+      setUser(null);
+      setSession(null);
+      if (oldUserId) {
+        clearStorageForUser(oldUserId);
+      }
+      clearAllUserScopedStorage();
+      queryClient.clear();
     }
   };
 
